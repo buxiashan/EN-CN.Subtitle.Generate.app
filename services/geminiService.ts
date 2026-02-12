@@ -9,18 +9,23 @@ export const processVideoWithGemini = async (
   mimeType: string,
   onProgressUpdate: (msg: string) => void
 ): Promise<SubtitleSegment[]> => {
+  // Create a fresh instance for the request
   const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
   
-  onProgressUpdate("Gemini is analyzing video content...");
+  onProgressUpdate("Gemini is analyzing video content. This may take a moment...");
 
   const prompt = `
-    Please act as a professional video transcriber and translator.
-    1. Extract all English dialogue from the provided video.
-    2. Transcribe the dialogue exactly as spoken.
-    3. Translate the English transcription into fluent, natural Simplified Chinese.
-    4. Provide accurate timestamps for each segment in the format HH:MM:SS,mmm.
-    5. Ensure no dialogue is skipped and segments are logically divided (typically 3-7 seconds).
-    6. Output the result ONLY as a JSON array of objects with keys: id, startTime, endTime, english, chinese.
+    Act as a professional video transcriber and translator.
+    TASK:
+    1. Extract ALL English dialogue from the video.
+    2. Transcribe exactly as spoken (Verbatim).
+    3. Translate English into natural Simplified Chinese.
+    4. Provide timestamps in HH:MM:SS,mmm format.
+    5. Ensure timeline continuity and no missing segments.
+    
+    OUTPUT FORMAT:
+    Return ONLY a valid JSON array of objects:
+    [{"id": 1, "startTime": "00:00:01,000", "endTime": "00:00:04,500", "english": "Hello world", "chinese": "你好世界"}]
   `;
 
   try {
@@ -35,6 +40,9 @@ export const processVideoWithGemini = async (
         }
       ],
       config: {
+        // Thinking budget helps with complex transcription and translation accuracy
+        thinkingConfig: { thinkingBudget: 4000 },
+        maxOutputTokens: 8192, 
         responseMimeType: "application/json",
         responseSchema: {
           type: Type.ARRAY,
@@ -42,8 +50,8 @@ export const processVideoWithGemini = async (
             type: Type.OBJECT,
             properties: {
               id: { type: Type.INTEGER },
-              startTime: { type: Type.STRING, description: "Format: HH:MM:SS,mmm" },
-              endTime: { type: Type.STRING, description: "Format: HH:MM:SS,mmm" },
+              startTime: { type: Type.STRING },
+              endTime: { type: Type.STRING },
               english: { type: Type.STRING },
               chinese: { type: Type.STRING }
             },
@@ -55,13 +63,29 @@ export const processVideoWithGemini = async (
 
     const resultText = response.text;
     if (!resultText) {
-      throw new Error("No response content from Gemini.");
+      throw new Error("The model returned an empty response. The video might be too long or contains no detectable speech.");
     }
 
     const segments: SubtitleSegment[] = JSON.parse(resultText);
+    
+    if (!Array.isArray(segments) || segments.length === 0) {
+      throw new Error("No dialogue segments were identified in the video.");
+    }
+
     return segments;
   } catch (error: any) {
-    console.error("Gemini processing error:", error);
-    throw new Error(`Subtitle Generation Failed: ${error.message || "Unknown error"}`);
+    console.error("Gemini processing error details:", error);
+    
+    // Check for specific API error codes
+    const errorMessage = error.message || "";
+    if (errorMessage.includes("400") || errorMessage.includes("INVALID_ARGUMENT")) {
+      throw new Error("Invalid Video Data: The file size might exceed the direct processing limit (20MB for inline data) or the format is unsupported. Please try a smaller clip or a standard MP4 file.");
+    } else if (errorMessage.includes("429")) {
+      throw new Error("Rate Limit Exceeded: Too many requests. Please wait a moment before trying again.");
+    } else if (errorMessage.includes("500")) {
+      throw new Error("AI Server Error: Gemini is currently experiencing issues. Please try again later.");
+    }
+    
+    throw new Error(`Subtitle Generation Failed: ${errorMessage}`);
   }
 };
