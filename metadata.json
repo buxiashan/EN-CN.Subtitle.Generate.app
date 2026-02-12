@@ -1,0 +1,8 @@
+{
+  "name": "Bilingual Subtitle Pro",
+  "description": "Professional tool for generating English and Chinese bilingual subtitles from video files or YouTube URLs. Supports large file processing and high-accuracy transcription.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ]
+}
